@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.2.1 (2026-12-02)
+
+- The habitable zone follows the star's temperature (Kopparapu and
+  others, 2014). The old fixed limits put Kepler-186 f outside the zone
+  and TRAPPIST-1 g too; now TRAPPIST-1 e, f and g and Kepler-186 f sit
+  in it, as the papers say. For the Sun the zone runs 0.95 to 1.68 AU, so
+  Mars is inside its outer edge.
+
 ## 0.2.0 (2026-12-02)
 
 - `exoplanets --find TEXT` opens where `/` would go. When nothing

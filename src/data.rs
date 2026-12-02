@@ -162,12 +162,18 @@ impl Planet {
         }
     }
 
-    /// The habitable zone in AU: where a planet gets between 1.1 and
-    /// 0.53 times Earth's sunlight. Runaway greenhouse on the inside,
-    /// maximum greenhouse on the outside, both scaled by the square root
-    /// of the star's luminosity.
+    /// The habitable zone in AU, by Kopparapu and others (2014): the
+    /// runaway greenhouse on the inside, the maximum greenhouse on the
+    /// outside. The sunlight at each edge depends on the star's
+    /// temperature, since a red star's light warms a planet more. The fit
+    /// covers 2,600 to 7,200 K; a star outside that takes the nearer end.
     pub fn hz(&self) -> Option<(f64, f64)> {
-        self.st_lum().map(|l| ((l / 1.1).sqrt(), (l / 0.53).sqrt()))
+        let l = self.st_lum()?;
+        let t = self.st_teff?.clamp(2600.0, 7200.0) - 5780.0;
+        let edge = |s: f64, a: f64, b: f64, c: f64, d: f64| s + t * (a + t * (b + t * (c + t * d)));
+        let inner = edge(1.107, 1.332e-4, 1.580e-8, -8.308e-12, -1.931e-15);
+        let outer = edge(0.356, 6.171e-5, 1.698e-9, -3.198e-12, -5.575e-16);
+        Some(((l / inner).sqrt(), (l / outer).sqrt()))
     }
 
     /// Does this one sit in the zone? That says nothing about whether it
@@ -541,10 +547,12 @@ mod tests {
         assert!((earth.insolation().unwrap() - 1.0).abs() < 0.01);
         assert_eq!(earth.kind(), "Earth-sized");
         assert!(earth.in_hz());
-        // Saturn floats, and Mars is out in the cold.
+        // Saturn floats. Mars sits inside the zone's outer edge: being in
+        // the zone does not make a world habitable.
         let saturn = &c.all[c.find("Saturn").unwrap()];
         assert!(saturn.density().unwrap() < 0.8);
-        assert!(!c.all[c.find("Mars").unwrap()].in_hz());
+        assert!(c.all[c.find("Mars").unwrap()].in_hz());
+        assert!(!c.all[c.find("Venus").unwrap()].in_hz());
     }
 
     /// The zone tracks the star: a red dwarf's is right up against it.
@@ -554,9 +562,14 @@ mod tests {
         let t1e = &c.all[c.find("TRAPPIST-1 e").unwrap()];
         let (inner, outer) = t1e.hz().unwrap();
         assert!(inner < 0.05 && outer < 0.1, "zone {inner}–{outer} AU");
-        assert!(t1e.in_hz());
-        // TRAPPIST-1 b is the scorched one, well inside the zone.
-        assert!(!c.all[c.find("TRAPPIST-1 b").unwrap()].in_hz());
+        // e, f and g sit in it, as the papers say; b is scorched, h is cold.
+        for p in ["e", "f", "g"] {
+            assert!(c.all[c.find(&format!("TRAPPIST-1 {p}")).unwrap()].in_hz(), "TRAPPIST-1 {p}");
+        }
+        for p in ["b", "h"] {
+            assert!(!c.all[c.find(&format!("TRAPPIST-1 {p}")).unwrap()].in_hz(), "TRAPPIST-1 {p}");
+        }
+        assert!(c.all[c.find("Kepler-186 f").unwrap()].in_hz());
     }
 
     /// Stars are thousands of kelvin, never tens. A stored temperature

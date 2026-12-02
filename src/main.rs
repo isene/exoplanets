@@ -1056,8 +1056,8 @@ fn show_help(cols: u16, rows: u16) {
          The numbers are the NASA Exoplanet Archive's composite table, the\n  \
          one value per planet its curators settled on. A star marks an orbit\n  \
          worked out from Kepler's third law rather than measured.\n  \
-         The habitable zone is where a rocky planet would get between 1.1 and\n  \
-         0.53 times Earth's sunlight. It says where water could stay liquid,\n  \
+         The habitable zone is Kopparapu's: how much sunlight a rocky planet\n  \
+         can take depends on the star's colour. It says where water could stay liquid,\n  \
          not that anything lives there.\n\n  \
          {}",
         style::rgb(&format!("exoplanets v{VERSION}"), Some(ASK_RGB), None, "b"),
