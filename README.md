@@ -32,7 +32,8 @@ liquid painted behind it.
   radius, the star's luminosity from its size and temperature, the
   habitable zone from that, and sunlight relative to Earth's
 - **Find one** (`/`) by planet or by star: `TRAPPIST-1 e`, `51peg`,
-  `kepler-452b`
+  `kepler-452b`, or spelled out, `51 Pegasi b`. A star's name opens its
+  whole system
 - **Ask Claude** (`c`) about the planet you are looking at, with its
   numbers and its system as context
 - **Export** (`e`) the catalogue to `~/exoplanets.csv`, ordered by the
@@ -63,7 +64,7 @@ Or build it: `cargo build --release`. It needs
 | Enter | The whole system, with its habitable zone |
 | 1-6, m | Colour by: how it was found, temperature, year, distance, host star, density |
 | L | List what is in this cell, and pick from it |
-| / | Find a planet or a star |
+| / | Find a planet, or a star to open its system |
 | c | Ask Claude about this planet |
 | Ctrl-A | A full Claude session about what is on screen, as in every Fe₂O₃ app |
 | e | Write the catalogue to `~/exoplanets.csv` |
@@ -76,8 +77,19 @@ Or build it: `cargo build --release`. It needs
 ```bash
 exoplanets                 # opens on Earth
 exoplanets "TRAPPIST-1 e"  # or 51peg, kepler-452b, proxima
+exoplanets --find TEXT     # where / would go; nothing found, as usual
+exoplanets --png FILE [--find TEXT] [--size 120x50]
 exoplanets --help
 ```
+
+`--find TRAPPIST-1` opens on the system with its habitable zone, since
+that is a star; `--find "51 Pegasi b"` opens on the planet in the
+diagram.
+
+`--png FILE` writes the same view as a picture and exits, with no
+terminal needed: the diagram with the planet ringed, or the system with
+its zone. `--size` is in character cells, at 10 × 20 pixels a cell. A
+`--find` that matches nothing writes no picture and exits with 2.
 
 ## Where the numbers come from
 

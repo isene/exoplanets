@@ -1,6 +1,6 @@
 [package]
 name = "exoplanets"
-version = "0.1.2"
+version = "0.2.0"
 edition = "2021"
 authors = ["Geir Isene <g@isene.com>"]
 description = "The known exoplanets in your terminal: 5,981 worlds plotted by size against orbit, with their systems. Part of the Fe2O3 suite."
@@ -9,6 +9,7 @@ repository = "https://github.com/isene/exoplanets"
 
 [dependencies]
 crust = { version = "0.1.46", path = "../crust", package = "fe2o3-crust" }
+glow = { version = "0.1.53", path = "../glow", package = "fe2o3-glow" }
 
 [profile.release]
 opt-level = 3

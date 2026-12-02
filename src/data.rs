@@ -209,12 +209,32 @@ impl Catalog {
     }
 
     /// Find by planet name, then by host, case- and space-insensitively.
+    /// A name spelled out, "51 Pegasi b" or "Upsilon Andromedae", is
+    /// tried again the way the archive writes it: "51 Peg b", "ups And".
     pub fn find(&self, query: &str) -> Option<usize> {
+        self.find_as_typed(query).or_else(|| {
+            let short = abbreviate(query);
+            if short == query.trim().to_lowercase() {
+                None
+            } else {
+                self.find_as_typed(&short)
+            }
+        })
+    }
+
+    /// Whether a search names a star, so its whole system is meant:
+    /// "TRAPPIST-1" does, "TRAPPIST-1 e" does not. `i` is what `find`
+    /// gave for it.
+    pub fn names_star(&self, query: &str, i: usize) -> bool {
+        let host = squash(&self.all[i].host);
+        host == squash(query) || host == squash(&abbreviate(query))
+    }
+
+    fn find_as_typed(&self, query: &str) -> Option<usize> {
         let q = query.trim().to_lowercase();
         if q.is_empty() {
             return None;
         }
-        let squash = |s: &str| s.to_lowercase().replace([' ', '-', '_'], "");
         let qs = squash(&q);
         self.all
             .iter()
@@ -224,6 +244,63 @@ impl Catalog {
             .or_else(|| self.all.iter().position(|p| squash(&p.name).contains(&qs)))
             .or_else(|| self.all.iter().position(|p| squash(&p.host).contains(&qs)))
     }
+}
+
+/// Lower case, without spaces, dashes or underscores: "51peg" is "51 Peg".
+fn squash(s: &str) -> String {
+    s.to_lowercase().replace([' ', '-', '_'], "")
+}
+
+/// Greek letters and constellations the long way, and as the archive
+/// writes them in a star's name.
+const LONG_NAMES: [(&str, &str); 101] = [
+    ("alpha", "alf"), ("beta", "bet"), ("gamma", "gam"), ("delta", "del"),
+    ("epsilon", "eps"), ("zeta", "zet"), ("iota", "iot"), ("kappa", "kap"),
+    ("lambda", "lam"), ("omicron", "omi"), ("sigma", "sig"), ("upsilon", "ups"),
+    ("omega", "ome"),
+    ("andromedae", "and"), ("antliae", "ant"), ("apodis", "aps"), ("aquarii", "aqr"),
+    ("aquilae", "aql"), ("arae", "ara"), ("arietis", "ari"), ("aurigae", "aur"),
+    ("bootis", "boo"), ("caeli", "cae"), ("camelopardalis", "cam"), ("cancri", "cnc"),
+    ("canum venaticorum", "cvn"), ("canis majoris", "cma"), ("canis minoris", "cmi"),
+    ("capricorni", "cap"), ("carinae", "car"), ("cassiopeiae", "cas"), ("centauri", "cen"),
+    ("cephei", "cep"), ("ceti", "cet"), ("chamaeleontis", "cha"), ("circini", "cir"),
+    ("columbae", "col"), ("comae berenices", "com"), ("coronae australis", "cra"),
+    ("coronae borealis", "crb"), ("corvi", "crv"), ("crateris", "crt"), ("crucis", "cru"),
+    ("cygni", "cyg"), ("delphini", "del"), ("doradus", "dor"), ("draconis", "dra"),
+    ("equulei", "equ"), ("eridani", "eri"), ("fornacis", "for"), ("geminorum", "gem"),
+    ("gruis", "gru"), ("herculis", "her"), ("horologii", "hor"), ("hydrae", "hya"),
+    ("hydri", "hyi"), ("indi", "ind"), ("lacertae", "lac"), ("leonis", "leo"),
+    ("leonis minoris", "lmi"), ("leporis", "lep"), ("librae", "lib"), ("lupi", "lup"),
+    ("lyncis", "lyn"), ("lyrae", "lyr"), ("mensae", "men"), ("microscopii", "mic"),
+    ("monocerotis", "mon"), ("muscae", "mus"), ("normae", "nor"), ("octantis", "oct"),
+    ("ophiuchi", "oph"), ("orionis", "ori"), ("pavonis", "pav"), ("pegasi", "peg"),
+    ("persei", "per"), ("phoenicis", "phe"), ("pictoris", "pic"), ("piscis austrini", "psa"),
+    ("piscium", "psc"), ("puppis", "pup"), ("pyxidis", "pyx"), ("reticuli", "ret"),
+    ("sagittae", "sge"), ("sagittarii", "sgr"), ("scorpii", "sco"), ("sculptoris", "scl"),
+    ("scuti", "sct"), ("serpentis", "ser"), ("sextantis", "sex"), ("tauri", "tau"),
+    ("telescopii", "tel"), ("trianguli", "tri"), ("trianguli australis", "tra"),
+    ("tucanae", "tuc"), ("ursae majoris", "uma"), ("ursae minoris", "umi"),
+    ("velorum", "vel"), ("virginis", "vir"), ("volantis", "vol"), ("vulpeculae", "vul"),
+];
+
+/// A query with its long names made short: "Proxima Centauri b" is
+/// "proxima cen b". Two-word names ("Ursae Majoris") go first.
+fn abbreviate(query: &str) -> String {
+    let q = query.trim().to_lowercase().replace('ö', "o");
+    let words: Vec<&str> = q.split_whitespace().collect();
+    let short = |long: &str| LONG_NAMES.iter().find(|(l, _)| *l == long).map(|(_, s)| *s);
+    let mut out: Vec<&str> = Vec::new();
+    let mut i = 0;
+    while i < words.len() {
+        if let Some(s) = words.get(i + 1).and_then(|next| short(&format!("{} {next}", words[i]))) {
+            out.push(s);
+            i += 2;
+        } else {
+            out.push(short(words[i]).unwrap_or(words[i]));
+            i += 1;
+        }
+    }
+    out.join(" ")
 }
 
 /// Our own eight, for scale. Values are the standard ones; Earth is the
@@ -544,5 +621,30 @@ mod tests {
         assert!(c.find("trappist-1").is_some());
         assert!(c.find("KEPLER-452 B").is_some());
         assert!(c.find("no such world").is_none());
+    }
+
+    /// The long names a lesson or a book uses find the archive's short ones.
+    #[test]
+    fn search_takes_the_long_names() {
+        let c = catalog();
+        let name = |q: &str| c.find(q).map(|i| c.all[i].name.as_str());
+        assert_eq!(name("51 Pegasi b"), Some("51 Peg b"));
+        assert_eq!(name("Proxima Centauri b"), Some("Proxima Cen b"));
+        assert_eq!(name("Upsilon Andromedae c"), Some("ups And c"));
+        assert_eq!(name("Tau Boötis b"), Some("tau Boo b"));
+        assert_eq!(name("Kepler-186f"), Some("Kepler-186 f"));
+        assert_eq!(abbreviate("47 Ursae Majoris b"), "47 uma b");
+    }
+
+    /// A star's name means its system; a planet's name means the planet.
+    #[test]
+    fn a_star_name_means_the_system() {
+        let c = catalog();
+        let star = |q: &str| c.names_star(q, c.find(q).unwrap());
+        assert!(star("TRAPPIST-1"));
+        assert!(star("Proxima Centauri"));
+        assert!(!star("TRAPPIST-1 e"));
+        assert!(!star("51 Pegasi b"));
+        assert!(!star("trappist"));
     }
 }

@@ -48,14 +48,38 @@ struct App {
 
 fn main() {
     let mut start: Option<String> = None;
-    for a in std::env::args().skip(1) {
+    let mut find_q: Option<String> = None;
+    let mut png_out: Option<String> = None;
+    let mut size = (120u16, 50u16);
+    let mut args = std::env::args().skip(1);
+    while let Some(a) = args.next() {
         match a.as_str() {
+            "--find" => find_q = args.next(),
+            "--png" => match args.next() {
+                Some(f) => png_out = Some(f),
+                None => {
+                    eprintln!("--png needs a file name");
+                    std::process::exit(2);
+                }
+            },
+            "--size" => {
+                if let Some((c, r)) = args.next().as_deref().and_then(|s| s.split_once('x')) {
+                    if let (Ok(c), Ok(r)) = (c.parse(), r.parse()) {
+                        size = (c, r);
+                    }
+                }
+            }
             "-h" | "--help" => {
                 println!("exoplanets — the known worlds, on one diagram (Fe2O3 suite)");
                 println!();
-                println!("Usage: exoplanets [PLANET|STAR]");
+                println!("Usage: exoplanets [PLANET|STAR] [--find TEXT]");
+                println!("       exoplanets --png FILE [--find TEXT] [--size 120x50]");
                 println!();
-                println!("  PLANET    start on this one, e.g. \"TRAPPIST-1 e\", 51peg, kepler-452b");
+                println!("  PLANET    start on this one, e.g. \"TRAPPIST-1 e\", 51peg, kepler-452b;");
+                println!("            a star's name opens its whole system");
+                println!("  --find    start where / would go; when nothing matches, as usual");
+                println!("  --png     write the diagram (or the system) as a picture and exit;");
+                println!("            --size in cells");
                 println!();
                 println!(
                     "{} planets from the NASA Exoplanet Archive: orbit, size, mass,",
@@ -74,16 +98,23 @@ fn main() {
     }
 
     let cat = catalog();
-    let sel = match start {
-        Some(q) => match cat.find(&q) {
-            Some(i) => i,
+    let mut sel = cat.find("Earth").unwrap_or(0);
+    // A star's name opens its whole system, as `/` does.
+    let mut system = false;
+    if let Some(q) = &start {
+        match cat.find(q) {
+            Some(i) => (sel, system) = (i, cat.names_star(q, i)),
             None => {
                 eprintln!("exoplanets: nothing called '{q}'");
                 std::process::exit(1);
             }
-        },
-        None => cat.find("Earth").unwrap_or(0),
-    };
+        }
+    }
+    // --find opens where `/` would go; when nothing matches, as usual.
+    let found = find_q.as_deref().and_then(|q| cat.find(q));
+    if let (Some(q), Some(i)) = (&find_q, found) {
+        (sel, system) = (i, cat.names_star(q, i));
+    }
 
     let mut app = App {
         sel,
@@ -94,6 +125,15 @@ fn main() {
         status: None,
     };
 
+    if let Some(out) = png_out {
+        // A picture of the wrong planet is worse than none.
+        if let (Some(q), None) = (&find_q, found) {
+            eprintln!("exoplanets: nothing called '{q}'");
+            std::process::exit(2);
+        }
+        std::process::exit(png(&app, system, &out, size));
+    }
+
     Crust::init();
     Crust::set_app_identity("Exoplanets");
     Crust::clear_screen();
@@ -102,6 +142,11 @@ fn main() {
     footer.scroll = false;
 
     (cols, rows) = draw(&mut app, &mut footer);
+    if system {
+        show_system(&app, cols, rows);
+        Crust::clear_screen();
+        (cols, rows) = draw(&mut app, &mut footer);
+    }
 
     loop {
         let Some(key) = Input::getchr(None) else { continue };
@@ -139,7 +184,13 @@ fn main() {
                 std::io::stdout().flush().ok();
                 if let Some(q) = q {
                     match catalog().find(&q) {
-                        Some(i) => app.select(i),
+                        Some(i) => {
+                            app.select(i);
+                            if catalog().names_star(&q, i) {
+                                show_system(&app, cols, rows);
+                                Crust::clear_screen();
+                            }
+                        }
                         None => app.say(&format!("nothing called {}", q.trim()), ERR_RGB),
                     }
                 }
@@ -992,7 +1043,8 @@ fn show_help(cols: u16, rows: u16) {
            Tab / Shift-Tab   through the planets sharing one cell\n    \
            [ ]               in and out through one system\n    \
            L                 list what is in this cell, and pick\n    \
-           /                 find one: \"TRAPPIST-1 e\", 51peg, kepler-452b\n\n  \
+           /                 find one: \"TRAPPIST-1 e\", 51peg, kepler-452b;\n    \
+                             a star's name opens its whole system\n\n  \
          LOOKING\n    \
            ENTER             the whole system, with its habitable zone\n    \
            1-6, m            colour: found · temperature · year · distance ·\n    \
@@ -1016,6 +1068,103 @@ fn show_help(cols: u16, rows: u16) {
     let h = rows.saturating_sub(4).min(34);
     let mut p = Popup::centered(w, h, 252, 234);
     p.view(&crust::key_help(help));
+}
+
+// ─────────────────────────── a picture to a file ─────────────────────
+
+/// `--png`: the diagram, or with `system` the selected planet's system,
+/// as a picture `size` cells big at 10 × 20 pixels a cell. No terminal
+/// needed. The exit code.
+fn png(app: &App, system: bool, out: &str, (cols, rows): (u16, u16)) -> i32 {
+    let mut c = glow::Canvas::with_cell(cols, rows, (10, 20));
+    if system {
+        paint_system(app, &mut c);
+    } else {
+        paint_diagram(app, &mut c);
+    }
+    let what = if system { "its system" } else { MODES[app.mode] };
+    eprintln!("{}, {what}: {}x{} px", app.cur().name, c.w, c.h);
+    match std::fs::write(out, c.png()) {
+        Ok(()) => 0,
+        Err(e) => {
+            eprintln!("{out}: {e}");
+            1
+        }
+    }
+}
+
+/// The diagram in pixels: every planet a dot at its own place in the
+/// mode's colour, our own eight larger and white, the selected one gold
+/// and ringed. Sizes go by the picture's height, so any size looks alike.
+fn paint_diagram(app: &App, c: &mut glow::Canvas) {
+    let (w, h) = (c.w as f64, c.h as f64);
+    let dot = h / 300.0;
+    let pad = dot * 6.0;
+    let at = |p: &Planet| {
+        let (x, y) = place(p);
+        (pad + x * (w - 2.0 * pad), pad + (1.0 - y) * (h - 2.0 * pad))
+    };
+    let all = &catalog().all;
+    for p in all.iter().filter(|p| !p.home) {
+        let (x, y) = at(p);
+        c.disc(x, y, dot, rgb_for(p, app.mode), 0.9);
+    }
+    for p in all.iter().filter(|p| p.home) {
+        let (x, y) = at(p);
+        c.disc(x, y, dot * 2.0, (255, 255, 255), 1.0);
+    }
+    // The selected one in gold, with a dark gap and a ring around it so
+    // it stands out of the crowd.
+    let (x, y) = at(app.cur());
+    c.disc(x, y, dot * 7.0, (0, 0, 0), 1.0);
+    c.disc(x, y, dot * 2.5, (255, 220, 140), 1.0);
+    thick_ring(c, x, y, dot * 5.0, dot * 2.0);
+}
+
+/// The system in pixels, as the system view lays it out: distance from
+/// the star on a log scale, the star's edge at the left, the habitable
+/// zone a green band, each planet a disc sized by its radius.
+fn paint_system(app: &App, c: &mut glow::Canvas) {
+    let all = &catalog().all;
+    let p = app.cur();
+    let sys = catalog().system(&p.host);
+    let (w, h) = (c.w as f64, c.h as f64);
+    let lo = sys.iter().map(|&i| all[i].smax).fold(f64::MAX, f64::min) / 2.0;
+    let hi = sys.iter().map(|&i| all[i].smax).fold(0.0, f64::max) * 2.0;
+    let (l0, l1) = (lo.log10(), hi.log10());
+    let x_of = |au: f64| (au.log10() - l0) / (l1 - l0).max(1e-9) * w;
+    let mid = h / 2.0;
+    if let Some((a, b)) = p.hz() {
+        let (x0, x1) = (x_of(a).clamp(0.0, w) as usize, x_of(b).clamp(0.0, w) as usize);
+        for y in 0..c.h {
+            for x in x0..x1 {
+                c.put(x, y, ZONE_RGB);
+            }
+        }
+    }
+    c.line((0.0, mid), (w, mid), h / 450.0, (90, 90, 100), 1.0);
+    let star = p.st_teff.map(data::star_rgb).unwrap_or((255, 220, 120));
+    c.disc(-h * 0.3, mid, h * 0.4, star, 1.0);
+    for &i in &sys {
+        let q = &all[i];
+        let x = x_of(q.smax);
+        let r = (h / 40.0 * q.plot_radius().sqrt()).clamp(h / 80.0, h / 8.0);
+        if i == app.sel {
+            c.disc(x, mid, r, (255, 220, 140), 1.0);
+            thick_ring(c, x, mid, r + h / 80.0, h / 200.0);
+        } else {
+            c.disc(x, mid, r, (235, 235, 240), 1.0);
+        }
+    }
+}
+
+/// A white ring `thick` pixels wide, from radius `r` out.
+fn thick_ring(c: &mut glow::Canvas, x: f64, y: f64, r: f64, thick: f64) {
+    let mut d = 0.0;
+    while d <= thick {
+        c.ring(x, y, r + d, (255, 255, 255), 1.0);
+        d += 1.0;
+    }
 }
 
 // ─────────────────────────── the rest ────────────────────────────────
